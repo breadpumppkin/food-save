@@ -8,86 +8,477 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="二维码记录">
   <title>二维码记录</title>
+  <!-- 加载 html5-qrcode 作为原生 BarcodeDetector 不可用时的兼容回退 -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
-    :root { color-scheme: light; --blue:#0a84ff; --red:#ff3b30; --line:#d9dee7; --bg:#f5f7fb; }
-    * { box-sizing: border-box; }
-    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:#172033; }
-    main { max-width:780px; margin:auto; padding:18px 14px 40px; }
-    h1 { margin:4px 0 14px; font-size:26px; }
-    .card { background:#fff; border-radius:16px; padding:14px; margin-bottom:14px; box-shadow:0 2px 12px rgba(20,35,70,.08); }
-    #reader { width:100%; overflow:hidden; border-radius:12px; }
-    .buttons { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
-    button, input { font:inherit; }
-    button { border:0; border-radius:11px; padding:12px; font-weight:650; cursor:pointer; }
-    .primary { background:var(--blue); color:white; }
-    .secondary { background:#e8eef7; color:#17304d; }
-    .danger { background:#fff0ef; color:#b42318; }
-    label { display:block; font-size:13px; color:#586174; margin:10px 0 5px; }
-    input[type="text"] { width:100%; border:1px solid var(--line); border-radius:10px; padding:12px; background:#fff; }
-    #status { min-height:24px; margin:10px 2px 0; font-weight:650; color:#176b38; }
-    #status.warn { color:#b54708; }
-    .table-wrap { overflow-x:auto; scroll-behavior:smooth; border:1px solid var(--line); border-radius:12px; }
-    table { width:100%; border-collapse:collapse; min-width:570px; background:#fff; }
-    th, td { border-bottom:1px solid var(--line); padding:10px; text-align:left; vertical-align:middle; }
-    th { position:sticky; top:0; background:#eef4fb; font-size:13px; }
-    tr:last-child td { border-bottom:0; }
-    td.code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; word-break:break-all; }
-    td.note input { min-width:145px; padding:9px; }
-    .delete { padding:8px 10px; background:#fff0ef; color:#b42318; }
-    .highlight { animation:flash 2.4s ease; }
-    @keyframes flash { 0%,45% { background:#fff0b8; } 100% { background:#fff; } }
-    .empty { text-align:center; color:#7a8394; padding:24px; }
-    .small { color:#697386; font-size:12px; line-height:1.5; }
-    .toolbar { display:flex; gap:8px; justify-content:space-between; align-items:center; margin-bottom:9px; }
-    .toolbar h2 { margin:0; font-size:19px; }
-    .toolbar button { padding:8px 10px; }
-    .search-row { display:grid; grid-template-columns:1fr auto; gap:8px; margin-bottom:10px; }
-    .search-row input { margin:0; }
-    .count { color:#697386; font-size:12px; margin:0 0 8px; }
+    :root {
+      color-scheme: light;
+      --blue: #0a84ff;
+      --blue-pressed: #0066cc;
+      --red: #ff3b30;
+      --line: #d9dee7;
+      --bg: #f5f7fb;
+      --text: #172033;
+      --muted: #697386;
+    }
+
+    /* 修复通用选择器笔误，统一盒模型 */
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: env(safe-area-inset-bottom, 20px);
+    }
+
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: calc(14px + env(safe-area-inset-top, 0px)) 14px 40px;
+    }
+
+    h1 {
+      margin: 4px 0 14px;
+      font-size: 25px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 16px;
+      padding: 14px;
+      margin-bottom: 14px;
+      box-shadow: 0 2px 12px rgba(20, 35, 70, 0.08);
+    }
+
+    /* 摄像头预览容器 */
+    .scanner-stage {
+      position: relative;
+      width: 100%;
+      min-height: 210px;
+      max-height: 320px;
+      background: #0d1117;
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #nativeVideo {
+      width: 100%;
+      height: 100%;
+      max-height: 320px;
+      object-fit: cover;
+      display: none;
+    }
+
+    #reader {
+      width: 100%;
+      display: none;
+    }
+
+    #reader video {
+      border-radius: 12px;
+      object-fit: cover !important;
+    }
+
+    .scanner-placeholder {
+      color: #9ba3b4;
+      font-size: 13px;
+      padding: 28px 16px;
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    .buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .buttons-full {
+      margin-top: 8px;
+    }
+
+    button, input {
+      font: inherit;
+    }
+
+    button {
+      border: 0;
+      border-radius: 11px;
+      padding: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: transform 0.08s ease, opacity 0.2s ease, background-color 0.15s ease;
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .primary {
+      background: var(--blue);
+      color: #fff;
+    }
+
+    .secondary {
+      background: #e8eef7;
+      color: #17304d;
+    }
+
+    .accent-outline {
+      width: 100%;
+      background: #f0f7ff;
+      color: var(--blue);
+      border: 1px solid rgba(10, 132, 255, 0.28);
+    }
+
+    .danger {
+      background: #fff0ef;
+      color: #b42318;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: #495265;
+      margin: 10px 0 5px;
+    }
+
+    label:first-child {
+      margin-top: 0;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 11px 12px;
+      font-size: 16px; /* 防止 iOS 聚焦自动放大 */
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.14);
+    }
+
+    /* 历史备注快捷标签区 */
+    .history-notes-box {
+      margin-top: 8px;
+    }
+
+    .history-notes-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .history-manage-btn {
+      background: transparent;
+      color: var(--blue);
+      padding: 2px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 6px;
+    }
+
+    .history-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .note-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #eef4fc;
+      color: #19375a;
+      border: 1px solid #d3e2f6;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 550;
+      line-height: 1.2;
+    }
+
+    .note-chip.active-match {
+      background: #dcebff;
+      border-color: var(--blue);
+      color: #0759b3;
+    }
+
+    .note-chip .chip-del {
+      font-size: 12px;
+      color: #b42318;
+      margin-left: 2px;
+      font-weight: 700;
+    }
+
+    #status {
+      min-height: 22px;
+      margin: 10px 2px 0;
+      font-size: 13px;
+      font-weight: 650;
+      color: #176b38;
+      line-height: 1.45;
+    }
+
+    #status.warn {
+      color: #b54708;
+    }
+
+    /* 表格与排序控制 */
+    .toolbar {
+      display: flex;
+      gap: 8px;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+
+    .toolbar h2 {
+      margin: 0;
+      font-size: 18px;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .toolbar button {
+      padding: 8px 11px;
+      font-size: 13px;
+    }
+
+    .search-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .count {
+      color: var(--muted);
+      font-size: 12px;
+      margin: 0 0 8px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      scroll-behavior: smooth;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 540px;
+      background: #fff;
+    }
+
+    th, td {
+      border-bottom: 1px solid var(--line);
+      padding: 10px;
+      text-align: left;
+      vertical-align: middle;
+      font-size: 14px;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: #eef4fb;
+      font-size: 13px;
+      color: #26344d;
+      z-index: 1;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    td.code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-weight: 600;
+      word-break: break-all;
+    }
+
+    td.date {
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    td.note input {
+      min-width: 140px;
+      padding: 8px 10px;
+      font-size: 14px;
+    }
+
+    .delete {
+      padding: 8px 11px;
+      font-size: 13px;
+      background: #fff0ef;
+      color: #b42318;
+    }
+
+    .highlight {
+      animation: flash 2.4s ease;
+    }
+
+    @keyframes flash {
+      0%, 45% { background: #fff0b8; }
+      100% { background: #fff; }
+    }
+
+    .empty {
+      text-align: center;
+      color: #7a8394;
+      padding: 24px;
+    }
+
+    .small {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+      margin: 8px 2px 0;
+    }
+
+    /* 非阻塞消息提示条 */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(23, 32, 51, 0.94);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 1000;
+      max-width: 90vw;
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* 隐藏文件选择器用于拍照/相册识别 */
+    #photoFileInput {
+      display: none;
+    }
   </style>
 </head>
 <body>
 <main>
   <h1>📷 二维码记录</h1>
 
+  <!-- 摄像头与小尺寸高密度二维码强化识别区 -->
   <section class="card">
-    <div id="reader"></div>
-    <div class="buttons">
-      <button id="startBtn" class="primary">打开摄像头</button>
-      <button id="stopBtn" class="secondary" disabled>关闭摄像头</button>
+    <div class="scanner-stage" id="scannerStage">
+      <video id="nativeVideo" playsinline muted autoplay></video>
+      <div id="reader"></div>
+      <div id="scannerPlaceholder" class="scanner-placeholder">
+        摄像头未开启。针对 Zwilling 保鲜袋等小尺寸二维码，建议保持约 10~18cm 距离、避免强反光。
+      </div>
     </div>
-    <p class="small">首次使用请选择“允许”摄像头。扫描成功后会自动关闭摄像头，并把内容放入下方输入框。</p>
+
+    <div class="buttons">
+      <button type="button" id="startBtn" class="primary">打开摄像头</button>
+      <button type="button" id="stopBtn" class="secondary" disabled>关闭摄像头</button>
+    </div>
+
+    <div class="buttons-full">
+      <button type="button" id="photoScanBtn" class="accent-outline">📸 拍照 / 从相册识别（适合近拍放大）</button>
+      <input type="file" id="photoFileInput" accept="image/*" capture="environment">
+    </div>
+
+    <p class="small">
+      优先启用高分辨率连续自动对焦全画面扫描（支持二维码/DataMatrix）；若袋子反光或褶皱较重，可用上方“拍照/从相册识别”拍特写放大解码。
+    </p>
   </section>
 
+  <!-- 录入与历史备注复用区 -->
   <section class="card">
-    <label for="codeInput">第一列：二维码（也可以手动输入）</label>
-    <input id="codeInput" type="text" autocomplete="off" autocapitalize="characters" placeholder="扫描或输入字母、数字">
+    <label for="codeInput">第一列：二维码（4位字母/数字或任意编码）</label>
+    <input id="codeInput" type="text" autocomplete="off" autocapitalize="characters" placeholder="扫描或手动输入二维码">
 
     <label for="dateInput">第二列：日期（月/日）</label>
     <input id="dateInput" type="text" inputmode="numeric" maxlength="5" placeholder="MM/DD">
 
-    <label for="noteInput">第三列：备注（可留空）</label>
-    <input id="noteInput" type="text" autocomplete="off" placeholder="自己输入">
+    <label for="noteInput">第三列：备注（可点击下方常用备注直接填入）</label>
+    <input id="noteInput" type="text" list="noteHistoryList" autocomplete="off" placeholder="输入或点选历史备注">
+    <datalist id="noteHistoryList"></datalist>
 
-    <button id="saveBtn" class="primary" style="width:100%;margin-top:12px;">更新（保存一次）</button>
+    <div class="history-notes-box">
+      <div class="history-notes-header">
+        <span>历史备注（点击直接填入）：</span>
+        <button type="button" id="toggleManageNotesBtn" class="history-manage-btn">管理历史</button>
+      </div>
+      <div id="historyNoteChips" class="history-tags"></div>
+    </div>
+
+    <button type="button" id="saveBtn" class="primary" style="width:100%;margin-top:14px;">更新（保存一次）</button>
     <div id="status" role="status" aria-live="polite"></div>
   </section>
 
+  <!-- 正序记录列表（旧日期在上、新日期在下） -->
   <section class="card">
     <div class="toolbar">
-      <h2>保存表格</h2>
-      <button id="exportBtn" class="secondary">导出 CSV</button>
+      <h2>保存表格（旧在上 · 新在下）</h2>
+      <div class="toolbar-actions">
+        <button type="button" id="scrollBottomBtn" class="secondary">跳到底部</button>
+        <button type="button" id="exportBtn" class="secondary">导出 CSV</button>
+      </div>
     </div>
+
     <div class="search-row">
       <input id="searchInput" type="text" autocomplete="off" placeholder="搜索二维码、日期或备注">
-      <button id="clearSearchBtn" class="secondary">清除</button>
+      <button type="button" id="clearSearchBtn" class="secondary">清除</button>
     </div>
+
     <p id="resultCount" class="count"></p>
-    <div class="table-wrap">
+
+    <div id="tableWrap" class="table-wrap">
       <table>
         <thead>
-          <tr><th>二维码</th><th>日期</th><th>备注</th><th>操作</th></tr>
+          <tr>
+            <th>二维码</th>
+            <th>日期</th>
+            <th>备注</th>
+            <th>操作</th>
+          </tr>
         </thead>
         <tbody id="tbody"></tbody>
       </table>
@@ -95,47 +486,180 @@
   </section>
 </main>
 
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
 <script>
 (() => {
-  const KEY = 'qr_records_v1';
+  const RECORDS_KEY = 'qr_records_v2';
+  const NOTE_HISTORY_KEY = 'qr_note_history_v1';
+
   const codeInput = document.getElementById('codeInput');
   const dateInput = document.getElementById('dateInput');
   const noteInput = document.getElementById('noteInput');
-  const status = document.getElementById('status');
+  const noteHistoryList = document.getElementById('noteHistoryList');
+  const historyNoteChips = document.getElementById('historyNoteChips');
+  const toggleManageNotesBtn = document.getElementById('toggleManageNotesBtn');
+  const statusEl = document.getElementById('status');
   const tbody = document.getElementById('tbody');
+  const tableWrap = document.getElementById('tableWrap');
   const startBtn = document.getElementById('startBtn');
   const stopBtn = document.getElementById('stopBtn');
+  const photoScanBtn = document.getElementById('photoScanBtn');
+  const photoFileInput = document.getElementById('photoFileInput');
   const searchInput = document.getElementById('searchInput');
   const resultCount = document.getElementById('resultCount');
-  let scanner = null;
+  const nativeVideo = document.getElementById('nativeVideo');
+  const readerDiv = document.getElementById('reader');
+  const scannerPlaceholder = document.getElementById('scannerPlaceholder');
+  const toastEl = document.getElementById('toast');
+
+  let mediaStream = null;
+  let nativeScanRaf = null;
+  let nativeDetector = null;
+  let fallbackScanner = null;
   let scanning = false;
   let scanLocked = false;
+  let manageNotesMode = false;
+  let toastTimer = null;
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.classList.remove('show');
+    }, 2200);
+  }
 
   function todayMMDD() {
     const d = new Date();
-    return String(d.getMonth()+1).padStart(2,'0') + '/' + String(d.getDate()).padStart(2,'0');
+    return String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0');
   }
 
   function loadRecords() {
-    try { return JSON.parse(localStorage.getItem(KEY)) || []; }
-    catch { return []; }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(RECORDS_KEY));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   }
 
   function storeRecords(rows) {
-    localStorage.setItem(KEY, JSON.stringify(rows));
+    try {
+      localStorage.setItem(RECORDS_KEY, JSON.stringify(rows));
+    } catch (err) {
+      setStatus('存储空间不足，无法写入记录。', true);
+    }
+  }
+
+  function loadNoteHistory() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(NOTE_HISTORY_KEY));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function storeNoteHistory(list) {
+    try {
+      localStorage.setItem(NOTE_HISTORY_KEY, JSON.stringify(list));
+    } catch {}
+  }
+
+  /**
+   * 记录用过的备注：最近使用的排在最前，去重并保留最多 24 条
+   */
+  function recordUsedNote(rawNote) {
+    const text = String(rawNote || '').trim();
+    if (!text) return;
+    const current = loadNoteHistory().filter(item => item !== text);
+    current.unshift(text);
+    storeNoteHistory(current.slice(0, 24));
+    renderNoteHistory();
+  }
+
+  function removeHistoryNote(noteToRemove) {
+    const next = loadNoteHistory().filter(item => item !== noteToRemove);
+    storeNoteHistory(next);
+    renderNoteHistory();
+    showToast('已移除该历史备注');
+  }
+
+  function renderNoteHistory() {
+    const history = loadNoteHistory();
+    const currentVal = noteInput.value.trim();
+
+    // 同步 datalist 原生输入联想
+    noteHistoryList.innerHTML = '';
+    history.forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item;
+      noteHistoryList.appendChild(opt);
+    });
+
+    // 渲染快捷标签按钮
+    historyNoteChips.innerHTML = '';
+    if (!history.length) {
+      const span = document.createElement('span');
+      span.className = 'small';
+      span.style.margin = '0';
+      span.textContent = '暂无历史备注，输入并保存后会在这里留下快捷标签。';
+      historyNoteChips.appendChild(span);
+      return;
+    }
+
+    history.forEach(item => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'note-chip' + (currentVal && currentVal === item ? ' active-match' : '');
+
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = item;
+      chip.appendChild(labelSpan);
+
+      if (manageNotesMode) {
+        const delSpan = document.createElement('span');
+        delSpan.className = 'chip-del';
+        delSpan.textContent = '×';
+        chip.appendChild(delSpan);
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          removeHistoryNote(item);
+        });
+      } else {
+        chip.addEventListener('click', () => {
+          noteInput.value = item;
+          renderNoteHistory();
+          showToast(`已填入备注：${item}`);
+        });
+      }
+
+      historyNoteChips.appendChild(chip);
+    });
   }
 
   function normalizeCode(value) {
-    return value.trim();
+    return String(value || '').trim();
   }
 
-  function setStatus(message, warn=false) {
-    status.textContent = message;
-    status.className = warn ? 'warn' : '';
+  function setStatus(message, warn = false) {
+    statusEl.textContent = message;
+    statusEl.className = warn ? 'warn' : '';
   }
 
   function findDuplicate(code) {
     return loadRecords().findIndex(r => r.code.toUpperCase() === code.toUpperCase());
+  }
+
+  function scrollToBottomSmooth() {
+    requestAnimationFrame(() => {
+      if (tableWrap) {
+        tableWrap.scrollTop = tableWrap.scrollHeight;
+      }
+      window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    });
   }
 
   function jumpToRow(index) {
@@ -144,46 +668,169 @@
     requestAnimationFrame(() => {
       const row = document.querySelector(`[data-index="${index}"]`);
       if (!row) return;
-      row.scrollIntoView({behavior:'smooth', block:'center'});
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
       row.classList.remove('highlight');
       void row.offsetWidth;
       row.classList.add('highlight');
     });
   }
 
-  function handleIncomingCode(raw) {
+  async function handleIncomingCode(raw) {
     const code = normalizeCode(raw);
     if (!code) return;
     codeInput.value = code;
-    dateInput.value = todayMMDD();
+    if (!dateInput.value.trim()) {
+      dateInput.value = todayMMDD();
+    } else {
+      dateInput.value = todayMMDD();
+    }
+
+    try {
+      if (navigator && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(120);
+      }
+    } catch {}
+
+    await stopScanner();
+
     const duplicateIndex = findDuplicate(code);
     if (duplicateIndex >= 0) {
-      setStatus('请更新：这个二维码已经存在，已跳到旧记录。', true);
+      setStatus(`已识别「${code}」：该二维码已存在，已定位到对应记录。`, true);
       jumpToRow(duplicateIndex);
     } else {
-      setStatus('读取成功。确认内容后，按“更新（保存一次）”。');
-      codeInput.scrollIntoView({behavior:'smooth', block:'center'});
+      setStatus(`已识别「${code}」。可点选历史备注后按“更新（保存一次）”。`);
     }
+  }
+
+  /**
+   * 尝试创建原生 BarcodeDetector（对高密度小二维码与 DataMatrix 友好）
+   */
+  async function createNativeDetector() {
+    if (typeof window.BarcodeDetector !== 'function') return null;
+    const formats = ['qr_code', 'data_matrix', 'aztec', 'pdf417', 'code_128'];
+    try {
+      if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+        const supported = await window.BarcodeDetector.getSupportedFormats();
+        const filtered = formats.filter(f => supported.includes(f));
+        return new window.BarcodeDetector({ formats: filtered.length ? filtered : ['qr_code'] });
+      }
+      return new window.BarcodeDetector({ formats: ['qr_code'] });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 应用连续自动对焦与高分辨率约束，提升小尺寸二维码近距清晰度
+   */
+  async function applyMacroFocusConstraints(track) {
+    if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') {
+      return;
+    }
+    try {
+      const caps = track.getCapabilities();
+      const adv = [];
+      if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+        adv.push({ focusMode: 'continuous' });
+      }
+      if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+        // 轻微放大（如 1.3x~1.5x）有助于小二维码占据更多像素
+        const targetZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1.4));
+        adv.push({ zoom: targetZoom });
+      }
+      if (adv.length) {
+        await track.applyConstraints({ advanced: adv });
+      }
+    } catch {}
+  }
+
+  function scanNativeFrameLoop() {
+    if (!scanning || !nativeVideo || !nativeDetector) return;
+
+    const tick = async () => {
+      if (!scanning || scanLocked) return;
+      if (nativeVideo.readyState >= 2 && nativeVideo.videoWidth > 0 && nativeVideo.videoHeight > 0) {
+        try {
+          const barcodes = await nativeDetector.detect(nativeVideo);
+          if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+            scanLocked = true;
+            await handleIncomingCode(barcodes[0].rawValue);
+            return;
+          }
+        } catch {}
+      }
+      if (scanning && !scanLocked) {
+        nativeScanRaf = requestAnimationFrame(tick);
+      }
+    };
+
+    nativeScanRaf = requestAnimationFrame(tick);
   }
 
   async function startScanner() {
     if (scanning) return;
+    scanLocked = false;
+    scannerPlaceholder.style.display = 'none';
+
+    // 方案一：优先尝试原生 BarcodeDetector + 高清后置摄像头全画面识别
+    nativeDetector = await createNativeDetector();
+    if (nativeDetector && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          }
+        });
+        nativeVideo.srcObject = mediaStream;
+        nativeVideo.style.display = 'block';
+        readerDiv.style.display = 'none';
+        await nativeVideo.play();
+
+        const videoTrack = mediaStream.getVideoTracks()[0];
+        await applyMacroFocusConstraints(videoTrack);
+
+        scanning = true;
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        setStatus('高清全画面扫码已启动，请对准保鲜袋二维码（约 10~18cm）。');
+        scanNativeFrameLoop();
+        return;
+      } catch {
+        // 若原生流开启失败，清理后回退至 html5-qrcode
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(t => t.stop());
+          mediaStream = null;
+        }
+        nativeVideo.style.display = 'none';
+      }
+    }
+
+    // 方案二：回退到 html5-qrcode（取消固定窄框限制，按画面尺寸自适应放大）
     if (typeof Html5Qrcode === 'undefined') {
-      setStatus('扫描组件没有加载成功，请确认网络连接后刷新页面。', true);
+      scannerPlaceholder.style.display = 'block';
+      setStatus('扫描组件未加载，请使用下方“拍照 / 从相册识别”。', true);
       return;
     }
-    scanner = scanner || new Html5Qrcode('reader');
-    scanLocked = false;
+
     try {
-      await scanner.start(
+      readerDiv.style.display = 'block';
+      fallbackScanner = fallbackScanner || new Html5Qrcode('reader', { verbose: false });
+      await fallbackScanner.start(
         { facingMode: 'environment' },
-        { fps: 10, qrbox: (w,h) => ({width: Math.min(260,w-30), height: Math.min(260,h-30)}) },
-        async decodedText => {
+        {
+          fps: 15,
+          qrbox: (w, h) => {
+            const side = Math.floor(Math.min(w, h) * 0.85);
+            return { width: Math.max(180, side), height: Math.max(180, side) };
+          }
+        },
+        async (decodedText) => {
           if (scanLocked) return;
           scanLocked = true;
-          handleIncomingCode(decodedText);
-          if (navigator.vibrate) navigator.vibrate(120);
-          await stopScanner();
+          await handleIncomingCode(decodedText);
         },
         () => {}
       );
@@ -191,32 +838,132 @@
       startBtn.disabled = true;
       stopBtn.disabled = false;
       setStatus('摄像头已打开，请对准二维码。');
-    } catch (err) {
-      setStatus('无法打开摄像头。请在 Safari 网站设置中允许摄像头，然后重试。', true);
+    } catch {
+      readerDiv.style.display = 'none';
+      scannerPlaceholder.style.display = 'block';
+      setStatus('无法打开摄像头。请检查权限或使用“拍照 / 从相册识别”。', true);
     }
   }
 
   async function stopScanner() {
-    if (!scanner || !scanning) return;
-    try { await scanner.stop(); }
-    catch {}
     scanning = false;
+    scanLocked = false;
+
+    if (nativeScanRaf) {
+      cancelAnimationFrame(nativeScanRaf);
+      nativeScanRaf = null;
+    }
+
+    if (mediaStream) {
+      try {
+        mediaStream.getTracks().forEach(track => track.stop());
+      } catch {}
+      mediaStream = null;
+    }
+
+    if (nativeVideo) {
+      nativeVideo.srcObject = null;
+      nativeVideo.style.display = 'none';
+    }
+
+    if (fallbackScanner) {
+      try {
+        await fallbackScanner.stop();
+      } catch {}
+      readerDiv.style.display = 'none';
+    }
+
     startBtn.disabled = false;
     stopBtn.disabled = true;
+    if (!scannerPlaceholder.style.display || scannerPlaceholder.style.display === 'none') {
+      scannerPlaceholder.style.display = 'block';
+    }
   }
 
+  /**
+   * 拍照或相册图片多尺度裁剪解码（专治小尺寸/边缘二维码）
+   */
+  async function decodeImageFileWithZoom(file) {
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = imgUrl;
+      });
+
+      const detector = await createNativeDetector();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+      // 构造原图 + 中心 60% 放大裁剪 + 中心 40% 特写放大三种裁剪区域
+      const crops = [
+        { sx: 0, sy: 0, sw: img.width, sh: img.height, scale: 1.5 },
+        {
+          sx: Math.floor(img.width * 0.2),
+          sy: Math.floor(img.height * 0.2),
+          sw: Math.floor(img.width * 0.6),
+          sh: Math.floor(img.height * 0.6),
+          scale: 2.0
+        },
+        {
+          sx: Math.floor(img.width * 0.3),
+          sy: Math.floor(img.height * 0.3),
+          sw: Math.floor(img.width * 0.4),
+          sh: Math.floor(img.height * 0.4),
+          scale: 2.5
+        }
+      ];
+
+      for (const crop of crops) {
+        const outW = Math.min(2000, Math.max(600, Math.floor(crop.sw * crop.scale)));
+        const outH = Math.min(2000, Math.max(600, Math.floor(crop.sh * crop.scale)));
+        canvas.width = outW;
+        canvas.height = outH;
+        ctx.clearRect(0, 0, outW, outH);
+        ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, outW, outH);
+
+        if (detector) {
+          try {
+            const found = await detector.detect(canvas);
+            if (found && found.length > 0 && found[0].rawValue) {
+              return found[0].rawValue;
+            }
+          } catch {}
+        }
+
+        if (typeof Html5Qrcode !== 'undefined') {
+          try {
+            const dataUrl = canvas.toDataURL('image/png');
+            const tempScanner = fallbackScanner || new Html5Qrcode('reader', { verbose: false });
+            const text = await tempScanner.scanFile(dataUrl, false);
+            if (text) return text;
+          } catch {}
+        }
+      }
+
+      return null;
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  }
+
+  /**
+   * 渲染表格（按数组正序：旧日期在上、新日期在下）
+   */
   function render() {
     const rows = loadRecords();
     const query = searchInput.value.trim().toUpperCase();
     const visibleRows = rows
-      .map((row, originalIndex) => ({row, originalIndex}))
-      .filter(({row}) => !query || [row.code, row.date, row.note || '']
+      .map((row, originalIndex) => ({ row, originalIndex }))
+      .filter(({ row }) => !query || [row.code, row.date, row.note || '']
         .some(value => String(value).toUpperCase().includes(query)));
 
     tbody.innerHTML = '';
     resultCount.textContent = query
-      ? `找到 ${visibleRows.length} 条，共 ${rows.length} 条记录`
-      : `共 ${rows.length} 条记录`;
+      ? `找到 ${visibleRows.length} 条，共 ${rows.length} 条记录（旧在上 · 新在下）`
+      : `共 ${rows.length} 条记录（旧在上 · 新在下）`;
 
     if (!visibleRows.length) {
       const tr = document.createElement('tr');
@@ -225,7 +972,7 @@
       return;
     }
 
-    visibleRows.forEach(({row: r, originalIndex}) => {
+    visibleRows.forEach(({ row: r, originalIndex }) => {
       const tr = document.createElement('tr');
       tr.dataset.index = originalIndex;
 
@@ -234,6 +981,7 @@
       codeTd.textContent = r.code;
 
       const dateTd = document.createElement('td');
+      dateTd.className = 'date';
       dateTd.textContent = r.date;
 
       const noteTd = document.createElement('td');
@@ -245,8 +993,10 @@
       note.addEventListener('change', () => {
         const current = loadRecords();
         if (!current[originalIndex]) return;
-        current[originalIndex].note = note.value;
+        const trimmedNote = note.value.trim();
+        current[originalIndex].note = trimmedNote;
         storeRecords(current);
+        if (trimmedNote) recordUsedNote(trimmedNote);
         setStatus('备注已保存。');
         render();
       });
@@ -254,15 +1004,18 @@
 
       const actionTd = document.createElement('td');
       const del = document.createElement('button');
+      del.type = 'button';
       del.className = 'delete';
       del.textContent = '删除';
       del.addEventListener('click', () => {
-        if (!confirm(`确定删除 ${r.code} 吗？`)) return;
         const current = loadRecords();
+        const target = current[originalIndex];
+        if (!target) return;
         current.splice(originalIndex, 1);
         storeRecords(current);
         render();
-        setStatus('记录已删除。');
+        setStatus(`已删除记录「${target.code}」。`);
+        showToast('已删除记录');
       });
       actionTd.appendChild(del);
 
@@ -271,59 +1024,107 @@
     });
   }
 
+  /**
+   * 保存新记录：追加到末尾（push），保持上面旧日期、下面新日期
+   */
   function saveNew() {
     const code = normalizeCode(codeInput.value);
     const date = dateInput.value.trim() || todayMMDD();
     const note = noteInput.value.trim();
+
     if (!code) {
       setStatus('请先扫描或手动输入二维码。', true);
       codeInput.focus();
       return;
     }
+
     const duplicateIndex = findDuplicate(code);
     if (duplicateIndex >= 0) {
       setStatus('请更新：这个二维码已经存在，已跳到旧记录。', true);
       jumpToRow(duplicateIndex);
       return;
     }
+
     const rows = loadRecords();
-    rows.unshift({code, date, note});
+    rows.push({ code, date, note });
     storeRecords(rows);
+
+    if (note) {
+      recordUsedNote(note);
+    }
+
     render();
     codeInput.value = '';
     dateInput.value = todayMMDD();
     noteInput.value = '';
-    setStatus('已保存。新记录已放在最上面。');
-    window.scrollTo({top: document.body.scrollHeight, behavior:'smooth'});
+    renderNoteHistory();
+
+    setStatus('已保存。新记录已追加到最底部（旧在上 · 新在下）。');
+    scrollToBottomSmooth();
   }
-
-
 
   function exportCsv() {
     const rows = loadRecords();
     const esc = value => '"' + String(value ?? '').replaceAll('"', '""') + '"';
     const csv = '\uFEFF' + [['二维码', '日期', '备注'], ...rows.map(r => [r.code, r.date, r.note])]
       .map(row => row.map(esc).join(',')).join('\r\n');
-    const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `二维码记录_${new Date().toISOString().slice(0,10)}.csv`;
+    link.href = url;
+    link.download = `二维码记录_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatus('CSV 已导出。');
   }
 
+  // 事件绑定
   startBtn.addEventListener('click', startScanner);
   stopBtn.addEventListener('click', stopScanner);
+
+  photoScanBtn.addEventListener('click', () => {
+    photoFileInput.value = '';
+    photoFileInput.click();
+  });
+
+  photoFileInput.addEventListener('change', async () => {
+    const file = photoFileInput.files && photoFileInput.files[0];
+    if (!file) return;
+    setStatus('正在对图片进行多尺度放大解码，请稍候...');
+    try {
+      const decoded = await decodeImageFileWithZoom(file);
+      if (decoded) {
+        await handleIncomingCode(decoded);
+      } else {
+        setStatus('未能从图片中识别出二维码，请靠近二维码再拍一张清晰照片。', true);
+      }
+    } catch {
+      setStatus('图片解码出错，请重试。', true);
+    }
+  });
+
+  noteInput.addEventListener('input', renderNoteHistory);
+
+  toggleManageNotesBtn.addEventListener('click', () => {
+    manageNotesMode = !manageNotesMode;
+    toggleManageNotesBtn.textContent = manageNotesMode ? '完成管理' : '管理历史';
+    renderNoteHistory();
+  });
+
   document.getElementById('saveBtn').addEventListener('click', saveNew);
   document.getElementById('exportBtn').addEventListener('click', exportCsv);
+  document.getElementById('scrollBottomBtn').addEventListener('click', scrollToBottomSmooth);
+
   searchInput.addEventListener('input', render);
   document.getElementById('clearSearchBtn').addEventListener('click', () => {
     searchInput.value = '';
     render();
     searchInput.focus();
   });
+
+  // 初始化默认值与界面
   dateInput.value = todayMMDD();
+  renderNoteHistory();
   render();
 })();
 </script>
