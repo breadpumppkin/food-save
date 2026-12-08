@@ -22,7 +22,6 @@
       --muted: #697386;
     }
 
-    /* 修复通用选择器笔误，统一盒模型 */
     * {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
@@ -170,7 +169,7 @@
       border: 1px solid var(--line);
       border-radius: 10px;
       padding: 11px 12px;
-      font-size: 16px; /* 防止 iOS 聚焦自动放大 */
+      font-size: 16px;
       background: #fff;
       color: var(--text);
       outline: none;
@@ -394,7 +393,6 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* 隐藏文件选择器用于拍照/相册识别 */
     #photoFileInput {
       display: none;
     }
@@ -431,7 +429,7 @@
 
   <!-- 录入与历史备注复用区 -->
   <section class="card">
-    <label for="codeInput">第一列：二维码（4位字母/数字或任意编码）</label>
+    <label for="codeInput">第一列：二维码（自动截取后 4 位，如 0ZK1）</label>
     <input id="codeInput" type="text" autocomplete="off" autocapitalize="characters" placeholder="扫描或手动输入二维码">
 
     <label for="dateInput">第二列：日期（月/日）</label>
@@ -568,9 +566,6 @@
     } catch {}
   }
 
-  /**
-   * 记录用过的备注：最近使用的排在最前，去重并保留最多 24 条
-   */
   function recordUsedNote(rawNote) {
     const text = String(rawNote || '').trim();
     if (!text) return;
@@ -591,7 +586,6 @@
     const history = loadNoteHistory();
     const currentVal = noteInput.value.trim();
 
-    // 同步 datalist 原生输入联想
     noteHistoryList.innerHTML = '';
     history.forEach(item => {
       const opt = document.createElement('option');
@@ -599,7 +593,6 @@
       noteHistoryList.appendChild(opt);
     });
 
-    // 渲染快捷标签按钮
     historyNoteChips.innerHTML = '';
     if (!history.length) {
       const span = document.createElement('span');
@@ -641,7 +634,9 @@
   }
 
   function normalizeCode(value) {
-    return String(value || '').trim();
+    const trimmed = String(value || '').trim();
+    if (!trimmed) return '';
+    return trimmed.length > 4 ? trimmed.slice(-4) : trimmed;
   }
 
   function setStatus(message, warn = false) {
@@ -679,11 +674,7 @@
     const code = normalizeCode(raw);
     if (!code) return;
     codeInput.value = code;
-    if (!dateInput.value.trim()) {
-      dateInput.value = todayMMDD();
-    } else {
-      dateInput.value = todayMMDD();
-    }
+    dateInput.value = todayMMDD();
 
     try {
       if (navigator && typeof navigator.vibrate === 'function') {
@@ -695,16 +686,13 @@
 
     const duplicateIndex = findDuplicate(code);
     if (duplicateIndex >= 0) {
-      setStatus(`已识别「${code}」：该二维码已存在，已定位到对应记录。`, true);
+      setStatus(`已提取后四位「${code}」：该二维码已存在，已定位到对应记录。`, true);
       jumpToRow(duplicateIndex);
     } else {
-      setStatus(`已识别「${code}」。可点选历史备注后按“更新（保存一次）”。`);
+      setStatus(`已提取后四位「${code}」。可点选历史备注后按“更新（保存一次）”。`);
     }
   }
 
-  /**
-   * 尝试创建原生 BarcodeDetector（对高密度小二维码与 DataMatrix 友好）
-   */
   async function createNativeDetector() {
     if (typeof window.BarcodeDetector !== 'function') return null;
     const formats = ['qr_code', 'data_matrix', 'aztec', 'pdf417', 'code_128'];
@@ -720,9 +708,6 @@
     }
   }
 
-  /**
-   * 应用连续自动对焦与高分辨率约束，提升小尺寸二维码近距清晰度
-   */
   async function applyMacroFocusConstraints(track) {
     if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') {
       return;
@@ -734,7 +719,6 @@
         adv.push({ focusMode: 'continuous' });
       }
       if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
-        // 轻微放大（如 1.3x~1.5x）有助于小二维码占据更多像素
         const targetZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1.4));
         adv.push({ zoom: targetZoom });
       }
@@ -772,7 +756,6 @@
     scanLocked = false;
     scannerPlaceholder.style.display = 'none';
 
-    // 方案一：优先尝试原生 BarcodeDetector + 高清后置摄像头全画面识别
     nativeDetector = await createNativeDetector();
     if (nativeDetector && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
       try {
@@ -799,7 +782,6 @@
         scanNativeFrameLoop();
         return;
       } catch {
-        // 若原生流开启失败，清理后回退至 html5-qrcode
         if (mediaStream) {
           mediaStream.getTracks().forEach(t => t.stop());
           mediaStream = null;
@@ -808,7 +790,6 @@
       }
     }
 
-    // 方案二：回退到 html5-qrcode（取消固定窄框限制，按画面尺寸自适应放大）
     if (typeof Html5Qrcode === 'undefined') {
       scannerPlaceholder.style.display = 'block';
       setStatus('扫描组件未加载，请使用下方“拍照 / 从相册识别”。', true);
@@ -880,9 +861,15 @@
     }
   }
 
-  /**
-   * 拍照或相册图片多尺度裁剪解码（专治小尺寸/边缘二维码）
-   */
+  function canvasToFile(canvas, filename) {
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => {
+        if (!blob) return resolve(null);
+        resolve(new File([blob], filename, { type: 'image/png' }));
+      }, 'image/png');
+    });
+  }
+
   async function decodeImageFileWithZoom(file) {
     const imgUrl = URL.createObjectURL(file);
     try {
@@ -896,8 +883,17 @@
       const detector = await createNativeDetector();
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const tempScanner = typeof Html5Qrcode !== 'undefined'
+        ? (fallbackScanner || new Html5Qrcode('reader', { verbose: false }))
+        : null;
 
-      // 构造原图 + 中心 60% 放大裁剪 + 中心 40% 特写放大三种裁剪区域
+      if (!detector && tempScanner) {
+        try {
+          const directText = await tempScanner.scanFile(file, false);
+          if (directText) return directText;
+        } catch {}
+      }
+
       const crops = [
         { sx: 0, sy: 0, sw: img.width, sh: img.height, scale: 1.5 },
         {
@@ -916,7 +912,8 @@
         }
       ];
 
-      for (const crop of crops) {
+      for (let i = 0; i < crops.length; i++) {
+        const crop = crops[i];
         const outW = Math.min(2000, Math.max(600, Math.floor(crop.sw * crop.scale)));
         const outH = Math.min(2000, Math.max(600, Math.floor(crop.sh * crop.scale)));
         canvas.width = outW;
@@ -933,12 +930,13 @@
           } catch {}
         }
 
-        if (typeof Html5Qrcode !== 'undefined') {
+        if (tempScanner) {
           try {
-            const dataUrl = canvas.toDataURL('image/png');
-            const tempScanner = fallbackScanner || new Html5Qrcode('reader', { verbose: false });
-            const text = await tempScanner.scanFile(dataUrl, false);
-            if (text) return text;
+            const croppedFile = await canvasToFile(canvas, `crop_${i}.png`);
+            if (croppedFile) {
+              const text = await tempScanner.scanFile(croppedFile, false);
+              if (text) return text;
+            }
           } catch {}
         }
       }
@@ -949,9 +947,6 @@
     }
   }
 
-  /**
-   * 渲染表格（按数组正序：旧日期在上、新日期在下）
-   */
   function render() {
     const rows = loadRecords();
     const query = searchInput.value.trim().toUpperCase();
@@ -1024,9 +1019,6 @@
     });
   }
 
-  /**
-   * 保存新记录：追加到末尾（push），保持上面旧日期、下面新日期
-   */
   function saveNew() {
     const code = normalizeCode(codeInput.value);
     const date = dateInput.value.trim() || todayMMDD();
@@ -1078,7 +1070,6 @@
     setStatus('CSV 已导出。');
   }
 
-  // 事件绑定
   startBtn.addEventListener('click', startScanner);
   stopBtn.addEventListener('click', stopScanner);
 
@@ -1122,7 +1113,6 @@
     searchInput.focus();
   });
 
-  // 初始化默认值与界面
   dateInput.value = todayMMDD();
   renderNoteHistory();
   render();
